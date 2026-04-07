@@ -1,0 +1,438 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+	archivesName = project.archives_base_name
+}
+
+repositories {
+	// Add repositories to retrieve artifacts from in here.
+	// You should only use this when depending on other mods because
+	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
+	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
+	// for more information about repositories.
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"modmc" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	// To change the versions see the gradle.properties file
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// Fabric API. This is technically optional, but you probably want it anyway.
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+}
+
+tasks.register('genSwordTexture') {
+	group = 'modmc'
+	description = 'Génère la texture PNG animée de l\'épée kawaii (32x256, 8 frames HD).'
+	doLast {
+		System.setProperty('java.awt.headless', 'true')
+		def frameW = 32
+		def frameH = 32
+		def frames = 8
+		def w = frameW
+		def h = frameH * frames
+		def img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+		def argb = { a, r, g, b -> ((a & 0xff) << 24) | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff) }
+		def clear = argb(0, 0, 0, 0)
+		
+		// Initialise tout transparent
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				img.setRGB(x, y, clear)
+			}
+		}
+		
+		def set = { x, y, c -> if (x >= 0 && x < w && y >= 0 && y < h) img.setRGB(x, y, c) }
+		def fillRect = { x0, y0, x1, y1, c ->
+			for (int y = y0; y < y1; y++) {
+				for (int x = x0; x < x1; x++) {
+					set(x, y, c)
+				}
+			}
+		}
+		def drawLine = { x0, y0, x1, y1, c ->
+			def dx = Math.abs(x1 - x0)
+			def dy = Math.abs(y1 - y0)
+			def sx = x0 < x1 ? 1 : -1
+			def sy = y0 < y1 ? 1 : -1
+			def err = dx - dy
+			while (true) {
+				set(x0, y0, c)
+				if (x0 == x1 && y0 == y1) break
+				def e2 = 2 * err
+				if (e2 > -dy) { err -= dy; x0 += sx }
+				if (e2 < dx) { err += dx; y0 += sy }
+			}
+		}
+		
+		// Couleurs
+		def bladePink1 = argb(255, 255, 182, 220)
+		def bladePink2 = argb(255, 255, 130, 180)
+		def bladeYellow = argb(255, 255, 240, 150)
+		def gold = argb(255, 255, 215, 100)
+		def goldDark = argb(255, 200, 160, 50)
+		def white = argb(255, 255, 255, 255)
+		def heartRed = argb(255, 255, 80, 120)
+		def wood = argb(255, 139, 69, 19)
+		def woodDark = argb(255, 100, 50, 10)
+		
+		for (int frame = 0; frame < frames; frame++) {
+			def baseY = frame * frameH
+			
+			// Aura pulsante en cercle
+			def auraRadius = 10 + (frame % 4)
+			for (int dy = -auraRadius; dy <= auraRadius; dy++) {
+				for (int dx = -auraRadius; dx <= auraRadius; dx++) {
+					def dist = Math.sqrt(dx*dx + dy*dy)
+					if (dist <= auraRadius && dist >= auraRadius - 2) {
+						def ax = 16 + dx
+						def ay = 16 + dy
+						if (ax >= 0 && ax < frameW && ay >= 0 && ay < frameH) {
+							def alpha = (int)(80 * (1 - dist/(auraRadius + 2)))
+							def auraColor = argb(alpha, 255, 150, 200)
+							set(ax, baseY + ay, auraColor)
+						}
+					}
+				}
+			}
+			
+			// Particules magiques flottantes
+			def particles = [
+				[8, 5 + frame], [24, 8 - frame], [10, 20 + frame % 3], 
+				[22, 18 - frame % 2], [14, 2 + frame % 4], [18, 25 - frame % 3],
+				[6, 12 + frame % 2], [26, 14 - frame % 2]
+			]
+			particles.each { p ->
+				if (p[1] >= 0 && p[1] < frameH) {
+					def sparkle = argb(200, 255, 220, 240)
+					set(p[0], baseY + p[1], sparkle)
+					set(p[0] + 1, baseY + p[1], sparkle)
+					set(p[0], baseY + p[1] + 1, sparkle)
+				}
+			}
+			
+			// Bordure or de la lame (forme pointue)
+			def bladeOutline = [
+				[15, 2], [16, 2], [17, 3], [18, 4], [19, 5], [20, 6], [20, 7],
+				[19, 18], [18, 19], [17, 20], [16, 20], [15, 20], [14, 20], [13, 19],
+				[12, 18], [12, 7], [12, 6], [13, 5], [14, 4]
+			]
+			bladeOutline.each { p ->
+				set(p[0], baseY + p[1], goldDark)
+			}
+			
+			// Remplissage lame dégradé rose-jaune
+			for (int ly = 5; ly <= 17; ly++) {
+				def ratio = (ly - 5) / 12.0
+				def r = (int)(255 * (1 - ratio) + 255 * ratio)
+				def g = (int)(182 * (1 - ratio) + 240 * ratio)
+				def b = (int)(220 * (1 - ratio) + 150 * ratio)
+				def bladeColor = argb(255, r, g, b)
+				
+				def width = (ly <= 9) ? (ly - 3) : (20 - ly)
+				width = Math.min(width, 7)
+				def startX = 16 - (int)(width / 2)
+				for (int lx = startX; lx < startX + width; lx++) {
+					set(lx, baseY + ly, bladeColor)
+				}
+			}
+			
+			// Brillance centrale blanche
+			for (int ly = 7; ly <= 14; ly++) {
+				set(15, baseY + ly, white)
+				set(16, baseY + ly, white)
+			}
+			
+			// Reflets sur la pointe
+			set(14, baseY + 5, argb(200, 255, 255, 255))
+			set(17, baseY + 6, argb(200, 255, 255, 255))
+			
+			// Garde ornée en or
+			fillRect(9, 21, 23, 25, gold)
+			fillRect(8, 22, 24, 24, gold)
+			
+			// Détails sur la garde
+			set(10, baseY + 21, goldDark)
+			set(10, baseY + 24, goldDark)
+			set(21, baseY + 21, goldDark)
+			set(21, baseY + 24, goldDark)
+			set(9, baseY + 23, goldDark)
+			set(22, baseY + 23, goldDark)
+			
+			// Cœur magique rouge au centre de la garde
+			def heartPixels = [
+				[15, 22], [16, 22], [17, 22],
+				[14, 23], [15, 23], [16, 23], [17, 23], [18, 23],
+				[14, 24], [15, 24], [16, 24], [17, 24], [18, 24],
+				[15, 25], [16, 25], [17, 25]
+			]
+			heartPixels.each { p ->
+				set(p[0], baseY + p[1], heartRed)
+			}
+			// Brillance cœur
+			set(15, baseY + 22, white)
+			
+			// Manche en bois avec grip
+			fillRect(13, 26, 19, 32, wood)
+			for (int gy = 27; gy <= 30; gy += 2) {
+				fillRect(13, baseY + gy, 19, baseY + gy + 1, woodDark)
+			}
+			
+			// Pommeau doré
+			for (int px = 13; px <= 18; px++) {
+				set(px, baseY + 30, gold)
+			}
+			set(14, baseY + 31, gold)
+			set(17, baseY + 31, gold)
+			set(15, baseY + 31, goldDark)
+			set(16, baseY + 31, goldDark)
+			
+			// Étoiles scintillantes aléatoires
+			if (frame % 2 == 0) {
+				def star1 = argb(255, 255, 255, 200)
+				set(7 + frame, baseY + 10, star1)
+				set(24 - frame, baseY + 15, star1)
+			}
+		}
+		
+		def out = file('src/main/resources/assets/modmc/textures/item/kawaii_sword.png')
+		out.parentFile.mkdirs()
+		javax.imageio.ImageIO.write(img, 'PNG', out)
+		println "Épée kawaii HD générée: ${out.absolutePath} (${w}x${h}, ${frames} frames)"
+	}
+}
+
+tasks.register('genCerealTexture') {
+	group = 'modmc'
+	description = 'Génère la texture PNG de la boîte de céréales (32x32).'
+	doLast {
+		System.setProperty('java.awt.headless', 'true')
+		def w = 32
+		def h = 32
+		def img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+		def argb = { a, r, g, b -> ((a & 0xff) << 24) | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff) }
+		def clear = argb(0, 0, 0, 0)
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				img.setRGB(x, y, clear)
+			}
+		}
+		def set = { x, y, c -> if (x >= 0 && x < w && y >= 0 && y < h) img.setRGB(x, y, c) }
+		def fillRect = { x0, y0, x1, y1, c ->
+			for (int y = y0; y < y1; y++) {
+				for (int x = x0; x < x1; x++) {
+					set(x, y, c)
+				}
+			}
+		}
+		def light = argb(255, 255, 170, 205)
+		def mid = argb(255, 235, 140, 185)
+		def outline = argb(255, 90, 40, 65)
+		def white = argb(255, 255, 255, 255)
+		def red = argb(255, 230, 60, 95)
+		def bowDark = argb(255, 180, 30, 70)
+		def blush = argb(255, 255, 160, 180)
+		def band = argb(255, 190, 90, 140)
+
+		fillRect(6, 8, 25, 28, light)
+		fillRect(25, 10, 30, 26, mid)
+		for (int x = 7; x < 26; x++) {
+			for (int y = 6; y < 9; y++) {
+				def t = (x + y) % 3
+				set(x, y, t != 0 ? light : argb(255, 255, 185, 215))
+			}
+		}
+		for (int x = 6; x < 26; x++) {
+			set(x, 8, outline)
+			set(x, 27, outline)
+		}
+		for (int y = 8; y < 28; y++) {
+			set(6, y, outline)
+			set(25, y, outline)
+		}
+		for (int y = 10; y < 26; y++) {
+			set(30, y, outline)
+		}
+		for (int x = 25; x < 30; x++) {
+			set(x, 9, outline)
+			set(x, 25, outline)
+		}
+
+		fillRect(8, 10, 24, 15, bowDark)
+		fillRect(9, 11, 23, 14, white)
+		fillRect(9, 17, 22, 18, argb(255, 255, 240, 250))
+
+		[[14, 19], [15, 19], [16, 19], [13, 20], [14, 20], [15, 20], [16, 20], [17, 20],
+		 [12, 21], [13, 21], [14, 21], [15, 21], [16, 21], [17, 21], [18, 21]].each { p ->
+			set(p[0], p[1], red)
+		}
+		[[14, 22], [15, 22], [16, 22], [15, 23]].each { p -> set(p[0], p[1], bowDark) }
+
+		fillRect(13, 22, 18, 26, white)
+		set(14, 23, outline)
+		set(17, 23, outline)
+		set(15, 25, outline)
+		set(14, 24, blush)
+		set(17, 24, blush)
+
+		[[10, 21], [20, 21], [11, 26]].each { p -> set(p[0], p[1], white) }
+
+		def out = file('src/main/resources/assets/modmc/textures/item/cereal_box.png')
+		out.parentFile.mkdirs()
+		javax.imageio.ImageIO.write(img, 'PNG', out)
+	}
+}
+
+tasks.register('genUnicornTexture') {
+	group = 'modmc'
+	description = 'Génère la texture PNG de la licorne kawaii (64x64).'
+	doLast {
+		System.setProperty('java.awt.headless', 'true')
+		def w = 64
+		def h = 64
+		def img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+		def argb = { a, r, g, b -> ((a & 0xff) << 24) | ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff) }
+		def clear = argb(0, 0, 0, 0)
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
+				img.setRGB(x, y, clear)
+			}
+		}
+		def set = { x, y, c -> if (x >= 0 && x < w && y >= 0 && y < h) img.setRGB(x, y, c) }
+		def fillRect = { x0, y0, x1, y1, c ->
+			for (int y = y0; y < y1; y++) {
+				for (int x = x0; x < x1; x++) {
+					set(x, y, c)
+				}
+			}
+		}
+		// Couleurs kawaii
+		def white = argb(255, 255, 255, 255)
+		def pink = argb(255, 255, 182, 193)
+		def hotPink = argb(255, 255, 105, 180)
+		def yellow = argb(255, 255, 255, 150)
+		def gold = argb(255, 255, 215, 0)
+		def purple = argb(255, 200, 100, 255)
+		def black = argb(255, 30, 30, 30)
+
+		// Corps (blanc avec dégradé rose)
+		for (int y = 30; y < 50; y++) {
+			for (int x = 15; x < 50; x++) {
+				def gradient = (y - 30) / 20.0
+				def r = (int)(255 * (1 - gradient) + 255 * gradient)
+				def g = (int)(255 * (1 - gradient) + 182 * gradient)
+				def b = (int)(255 * (1 - gradient) + 193 * gradient)
+				set(x, y, argb(255, r, g, b))
+			}
+		}
+
+		// Crinière arc-en-ciel
+		def rainbow = [argb(255, 255, 0, 0), argb(255, 255, 127, 0), argb(255, 255, 255, 0),
+		               argb(255, 0, 255, 0), argb(255, 0, 127, 255), argb(255, 75, 0, 130), argb(255, 143, 0, 255)]
+		for (int i = 0; i < 7; i++) {
+			fillRect(10 + i * 2, 25 - i, 12 + i * 2, 35, rainbow[i])
+		}
+
+		// Tête
+		fillRect(42, 22, 55, 38, white)
+		fillRect(40, 25, 42, 35, white)
+
+		// Œils kawaii
+		fillRect(45, 28, 48, 32, black)
+		fillRect(50, 28, 53, 32, black)
+		set(46, 29, white)
+		set(51, 29, white)
+
+		// Joues roses
+		fillRect(44, 33, 47, 36, pink)
+		fillRect(51, 33, 54, 36, pink)
+
+		// Museau
+		fillRect(47, 34, 51, 38, argb(255, 255, 220, 230))
+
+		// Corne dorée spiralée
+		fillRect(47, 12, 51, 22, gold)
+		fillRect(46, 14, 48, 18, argb(255, 255, 235, 150))
+		fillRect(50, 16, 52, 20, argb(255, 255, 235, 150))
+
+		// Sabots dorés
+		fillRect(18, 50, 22, 55, gold)
+		fillRect(25, 50, 29, 55, gold)
+		fillRect(35, 50, 39, 55, gold)
+		fillRect(42, 50, 46, 55, gold)
+
+		// Queue arc-en-ciel
+		for (int i = 0; i < 6; i++) {
+			fillRect(10, 40 + i * 2, 15, 42 + i * 2, rainbow[i])
+		}
+
+		// Ailes translucides (si on veut montrer qu'elle vole)
+		def wingColor = argb(180, 255, 255, 255)
+		fillRect(25, 28, 35, 32, wingColor)
+		fillRect(28, 25, 32, 28, wingColor)
+
+		def out = file('src/main/resources/assets/modmc/textures/entity/unicorn.png')
+		out.parentFile.mkdirs()
+		javax.imageio.ImageIO.write(img, 'PNG', out)
+		println "Texture licorne générée: ${out}"
+	}
+}
+
+processResources {
+	// La texture HD est versionnée dans resources/ ; lancer genCerealTexture à la main si tu veux régénérer le placeholder Gradle
+	inputs.property "version", project.version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": inputs.properties.version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+}
+
+java {
+	withSourcesJar()
+
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+jar {
+	inputs.property "archivesName", project.base.archivesName
+
+	from("LICENSE") {
+		rename { "${it}_${inputs.properties.archivesName}" }
+	}
+}
+
+publishing {
+	publications {
+		create("mavenJava", MavenPublication) {
+			artifactId = project.archives_base_name
+			from components.java
+		}
+	}
+
+	repositories {
+		// Add repositories to publish to here.
+	}
+}
